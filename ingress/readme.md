@@ -99,7 +99,7 @@ The Services need ready pod endpoints before the Ingress Controller can send tra
 
 ## 2. Deploy the Ingress rules
 
-The checked-in `ingress.yml` declares `ingressClassName: nginx`, has no host restriction, and uses prefix matching. Apply it:
+The checked-in `ingress.yml` declares `ingressClassName: nginx`, has no host restriction, uses prefix matching, and includes the `rewrite-target: /` annotation. Apply it:
 
 ```bash
 kubectl apply -f ingress.yml
@@ -112,9 +112,16 @@ kubectl get ingress -n nginx
 kubectl describe ingress notes-nginx-ingress -n nginx
 ```
 
-The manifest should contain rules equivalent to:
+The relevant manifest configuration is:
 
 ```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: notes-nginx-ingress
+  namespace: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
 spec:
   ingressClassName: nginx
   rules:
@@ -136,7 +143,7 @@ spec:
               number: 8000
 ```
 
-The `/nginx` rule is more specific than `/`, so requests beginning with `/nginx` go to `nginx-service`; other paths go to the Notes app.
+The `/nginx` rule is more specific than `/`, so requests beginning with `/nginx` go to `nginx-service`; other paths go to the Notes app. The Ingress-level rewrite annotation sends the matched request URI to `/` at the selected backend, which lets the default NGINX welcome page load at `/nginx`.
 
 ## 3. Forward traffic to the Ingress Controller
 
@@ -161,35 +168,23 @@ kubectl port-forward service/ingress-nginx-controller 8080:80 \
 
 Stop port forwarding with `Ctrl+C`.
 
-## Important: `/nginx` does not automatically become `/`
+## How the rewrite works
 
-The current Ingress forwards the original request URI to the backend. Therefore, a request to `/nginx` reaches the default NGINX web server as `/nginx`. The default NGINX image serves its welcome page at `/`, not necessarily at `/nginx`; the backend may return `404` even when routing and endpoints are healthy.
-
-To display the default NGINX welcome page at `/nginx`, split that route into a separate Ingress resource and add a rewrite annotation to that resource:
+The annotation is set on `notes-nginx-ingress`:
 
 ```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
 metadata:
-  name: nginx-welcome-ingress
-  namespace: nginx
   annotations:
     nginx.ingress.kubernetes.io/rewrite-target: /
-spec:
-  ingressClassName: nginx
-  rules:
-  - http:
-      paths:
-      - path: /nginx
-        pathType: Prefix
-        backend:
-          service:
-            name: nginx-service
-            port:
-              number: 80
 ```
 
-If using this rewrite example, remove the `/nginx` path from `notes-nginx-ingress` first, leaving its `/` route to the Notes app. Save the example as a separate YAML file, apply both Ingress resources, and check them with `kubectl describe ingress -n nginx`.
+For the `/nginx` route, the Ingress Controller forwards the request to `nginx-service` with the URI rewritten to `/`, where the default NGINX image serves its welcome page. The same annotation applies to every path in this Ingress resource, including the Notes app route. The root request `/` still goes to `/`; however, requests to other application paths are also rewritten to `/`. If the Notes app needs paths such as `/static/...` or other routes, verify those work with this rewrite behavior or configure path-preserving rewrite rules.
+
+Confirm the live Ingress includes the annotation:
+
+```bash
+kubectl describe ingress notes-nginx-ingress -n nginx
+```
 
 ## Troubleshooting
 
@@ -222,7 +217,7 @@ kubectl logs deployment/notes-app-deployment -n nginx
 
 ### `/` works, but `/nginx` returns an error
 
-Check that the `nginx-service` has endpoints and that the Ingress rule points to port `80`. A `503` usually indicates a missing/unready backend endpoint; a `404` can mean the request reached the default NGINX backend with the unchanged `/nginx` URI.
+Check that the `nginx-service` has endpoints and that the Ingress rule points to port `80`. A `503` usually indicates a missing or unready backend endpoint. If the route returns `404`, confirm the rewrite annotation is present on the live Ingress and that the Service has ready endpoints.
 
 ### Ingress is not listed or not reconciled
 
