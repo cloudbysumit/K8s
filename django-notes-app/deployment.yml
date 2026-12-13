@@ -1,0 +1,23 @@
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: notes-app-deployment
+  namespace: notes-app
+  labels:
+    app: notes-app
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: notes-app
+  template:
+    metadata:
+      name: notes-app-pod
+      labels:
+        app: notes-app
+    spec:
+      containers:
+      - name: c1
+        image: sumitghosh111/django-notes-app
+        ports:
+        - containerPort: 8000
